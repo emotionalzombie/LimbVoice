@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import CheckConstraint, DateTime, JSON, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
@@ -24,7 +25,7 @@ class Announcement(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     device_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
-    audio_state: Mapped[str] = mapped_column(
+    audio_state: Mapped[Literal["preparing", "ready", "failed"]] = mapped_column(
         String,
         nullable=False,
         default="preparing",

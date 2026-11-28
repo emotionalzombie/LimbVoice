@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from app.config import get_settings
 from app.database import get_session
 from app.models import Announcement
-from app.schemas.announcements import AnnouncementAccepted, AnnouncementCreate
+from app.schemas.announcements import AnnouncementAccepted, AnnouncementAudioStatus, AnnouncementCreate
 from app.workers.tasks import synthesize_announcement
 
 router = APIRouter(prefix="/announcements", tags=["announcements"])
@@ -73,13 +73,20 @@ async def create_announcement(
     return accepted
 
 
-@router.get("/{ann_id}")
-async def get_announcement(ann_id: str):
-    """
-    Статус объявления.
-    TODO: запрос к БД.
-    """
-    raise HTTPException(status_code=501, detail="Not implemented yet")
+@router.get("/{ann_id}", response_model=AnnouncementAudioStatus)
+async def get_announcement(
+    ann_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> AnnouncementAudioStatus:
+    """Вернуть состояние подготовки аудио и ссылку для предпрослушивания."""
+    announcement = await session.get(Announcement, ann_id)
+    if announcement is None:
+        raise HTTPException(status_code=404, detail="Объявление не найдено")
+    return AnnouncementAudioStatus(
+        ann_id=announcement.ann_id,
+        audio_state=announcement.audio_state,
+        audio_url=announcement.audio_url,
+    )
 
 
 @router.post("/{ann_id}/send")

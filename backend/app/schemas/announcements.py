@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -28,3 +30,9 @@ class AnnouncementAccepted(BaseModel):
     """Minimal acknowledgement returned after the server accepts a request."""
 
     ann_id: str
+
+
+class AnnouncementAudioStatus(BaseModel):
+    ann_id: str
+    audio_state: Literal["preparing", "ready", "failed"]
+    audio_url: str | None
