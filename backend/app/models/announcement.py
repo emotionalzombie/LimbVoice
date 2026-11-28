@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, JSON, String, Text, func
+from sqlalchemy import CheckConstraint, DateTime, JSON, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -30,6 +30,7 @@ class Announcement(Base):
         default="preparing",
         server_default="preparing",
     )
+    synthesis_enqueued: Mapped[bool] = mapped_column(server_default=false())
     audio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

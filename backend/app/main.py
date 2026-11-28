@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.database import engine
 from app.config import get_settings
 from app.api import announcements, devices, routes, websocket
 
@@ -16,8 +17,10 @@ async def lifespan(app: FastAPI):
     # startup
     import os
     os.makedirs(settings.media_dir, exist_ok=True)
-    yield
-    # shutdown
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 app = FastAPI(
