@@ -1,19 +1,22 @@
 import asyncio
 
 from alembic import context
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
 from app.models import Base
 
 
-def migrate(connection=None):
-    options = {"target_metadata": Base.metadata}
+def migrate(connection: Connection | None = None) -> None:
     if connection is None:
-        options.update(url=get_settings().database_url, literal_binds=True)
+        context.configure(
+            url=get_settings().database_url,
+            literal_binds=True,
+            target_metadata=Base.metadata,
+        )
     else:
-        options.update(connection=connection)
-    context.configure(**options)
+        context.configure(connection=connection, target_metadata=Base.metadata)
     with context.begin_transaction():
         context.run_migrations()
 
