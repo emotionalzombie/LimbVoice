@@ -1,36 +1,42 @@
+import asyncio
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 router = APIRouter(tags=["websocket"])
 
-# Простой in-memory менеджер соединений.
-# TODO: заменить на Redis Pub/Sub для горизонтального масштабирования.
-_connections: dict[str, WebSocket] = {}
+# Подписчики в пределах одного процесса API.
+_connections: dict[str, set[WebSocket]] = {}
 
 
 @router.websocket("/ws/{dispatcher_id}")
 async def dispatcher_ws(websocket: WebSocket, dispatcher_id: str):
     await websocket.accept()
-    _connections[dispatcher_id] = websocket
+    subscribers = _connections.setdefault(dispatcher_id, set())
+    subscribers.add(websocket)
     try:
         while True:
-            # Держим соединение открытым; сервер пушит статусы сам.
-            data = await websocket.receive_text()
-            # TODO: обрабатывать ping/pong от клиента
+            await websocket.receive_text()
     except WebSocketDisconnect:
-        _connections.pop(dispatcher_id, None)
+        pass
+    finally:
+        subscribers.discard(websocket)
+        if not subscribers:
+            _connections.pop(dispatcher_id, None)
+
+
+async def _send_status(websocket: WebSocket, payload: dict) -> None:
+    try:
+        await asyncio.wait_for(websocket.send_json(payload), timeout=2)
+    except (OSError, RuntimeError, WebSocketDisconnect, TimeoutError):
+        # При закрытии соединения обработчик удалит подписчика.
+        pass
 
 
 async def push_status(dispatcher_id: str, payload: dict) -> None:
-    """Отправить JSON-событие конкретному диспетчеру."""
-    ws = _connections.get(dispatcher_id)
-    if ws:
-        await ws.send_json(payload)
+    subscribers = tuple(_connections.get(dispatcher_id, ()))
+    await asyncio.gather(*(_send_status(ws, payload) for ws in subscribers))
 
 
 async def broadcast_status(payload: dict) -> None:
-    """Разослать событие всем подключённым диспетчерам."""
-    for ws in list(_connections.values()):
-        try:
-            await ws.send_json(payload)
-        except Exception:
-            pass
+    subscribers = [ws for group in _connections.values() for ws in group]
+    await asyncio.gather(*(_send_status(ws, payload) for ws in subscribers))
