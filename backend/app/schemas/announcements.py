@@ -36,3 +36,18 @@ class AnnouncementAudioStatus(BaseModel):
     ann_id: str
     audio_state: Literal["preparing", "ready", "failed"]
     audio_url: str | None
+
+
+class AnnouncementPublishResult(BaseModel):
+    device_id: str
+    status: Literal["published", "unconfirmed"]
+
+
+class AnnouncementSendResult(BaseModel):
+    ann_id: str
+    items: list[AnnouncementPublishResult]
+
+
+class AnnouncementPlaybackResult(BaseModel):
+    device_id: str
+    status: Literal["played", "failed"]

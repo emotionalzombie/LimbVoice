@@ -6,10 +6,19 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.api.websocket import broadcast_status
 from app.config import get_settings
 from app.database import get_session
 from app.models import Announcement
-from app.schemas.announcements import AnnouncementAccepted, AnnouncementAudioStatus, AnnouncementCreate
+from app.schemas.announcements import (
+    AnnouncementAccepted,
+    AnnouncementAudioStatus,
+    AnnouncementCreate,
+    AnnouncementPlaybackResult,
+    AnnouncementPublishResult,
+    AnnouncementSendResult,
+)
+from app.services.mqtt_publisher import publish_play
 from app.workers.tasks import synthesize_announcement
 
 router = APIRouter(prefix="/announcements", tags=["announcements"])
@@ -89,10 +98,47 @@ async def get_announcement(
     )
 
 
-@router.post("/{ann_id}/send")
-async def send_announcement(ann_id: str):
-    """
-    Второй шаг after_preview: подтвердить и разослать на борта.
-    TODO: MQTT publish.
-    """
-    raise HTTPException(status_code=501, detail="Not implemented yet")
+@router.post("/{ann_id}/send", response_model=AnnouncementSendResult)
+async def send_announcement(
+    ann_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> AnnouncementSendResult:
+    """Опубликовать команду воспроизведения для сохранённых адресатов."""
+    announcement = await session.get(Announcement, ann_id)
+    if announcement is None:
+        raise HTTPException(status_code=404, detail="Объявление не найдено")
+    if announcement.audio_state != "ready" or not announcement.audio_url:
+        raise HTTPException(status_code=409, detail="Аудио объявления ещё не готово к отправке")
+
+    device_ids = list(dict.fromkeys(announcement.device_ids))
+    audio_url = announcement.audio_url
+    await session.rollback()
+    confirmed = await run_in_threadpool(publish_play, device_ids, ann_id, audio_url)
+    return AnnouncementSendResult(
+        ann_id=ann_id,
+        items=[
+            AnnouncementPublishResult(
+                device_id=device_id,
+                status="published" if device_id in confirmed else "unconfirmed",
+            )
+            for device_id in device_ids
+        ],
+    )
+
+
+@router.post("/{ann_id}/playback", status_code=204)
+async def report_playback(
+    ann_id: str,
+    result: AnnouncementPlaybackResult,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Передать диспетчерам результат воспроизведения от борта."""
+    announcement = await session.get(Announcement, ann_id)
+    if announcement is None or result.device_id not in announcement.device_ids:
+        raise HTTPException(status_code=404, detail="Адресат объявления не найден")
+    await session.rollback()
+    await broadcast_status({
+        "type": "announcement_playback",
+        "ann_id": ann_id,
+        **result.model_dump(),
+    })
