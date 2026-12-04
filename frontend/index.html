@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#252224">
+  <title>Диспетчерская · LimbVoice</title>
+  <link rel="icon" href="assets/limbtech.png">
+  <link rel="stylesheet" href="styles.css?v=delete-4">
+  <script type="module" src="app.js?v=delete-4"></script>
+</head>
+<body>
+  <a class="skip" href="#work">К рабочей области</a>
+  <header class="masthead">
+    <div class="wrap bar">
+      <div class="brand"><img src="assets/limbtech.png" alt="ЛимбТех" width="36" height="36"><span>LimbVoice</span></div>
+      <nav class="console-nav" aria-label="Разделы">
+        <button id="dispatch-tab" type="button" aria-pressed="true" aria-controls="dispatch-panel">Диспетчерская</button>
+        <button id="fleet-tab" type="button" aria-pressed="false" aria-controls="fleet-panel" hidden>Управление бортами</button>
+      </nav>
+      <div class="environment"><span class="source" id="source"></span><a id="mode"></a></div>
+    </div>
+  </header>
+  <main class="wrap" id="work" tabindex="-1">
+    <p id="connection" class="notice" role="status" hidden></p>
+    <div id="dispatch-panel">
+      <div class="title">
+        <div><h1>Диспетчерская</h1><p>Борта на линии и речевые объявления</p></div>
+        <button id="visual" type="button" aria-expanded="false" aria-controls="visual-panel"><i data-icon="map"></i>Визуализация</button>
+      </div>
+      <div class="metrics" role="group" aria-label="Сводка реестра">
+        <div><i data-icon="bus"></i><span>Всего бортов</span><strong id="total">—</strong></div>
+        <div><i data-icon="signal"></i><span>На связи</span><strong id="online">—</strong></div>
+        <div><i data-icon="off"></i><span>Без связи</span><strong id="offline">—</strong></div>
+        <div class="chosen"><i data-icon="checked"></i><span>Выбрано</span><strong id="count">0</strong></div>
+      </div>
+      <section hidden id="visual-panel" class="panel">
+        <div class="panel-head"><div><h2>Схема маршрутов</h2><p>Условные позиции бортов и путь команды</p></div><button id="pause">Пауза движения</button></div>
+        <canvas id="map" width="960" height="370" aria-label="Условная схема двух маршрутов"></canvas>
+        <p id="chain"></p>
+      </section>
+      <div class="workspace">
+        <section class="panel registry" aria-labelledby="registry-title">
+          <div class="panel-head"><i class="tile" data-icon="bus"></i><h2 id="registry-title">Реестр бортов</h2><button id="manage-registry" class="link" type="button" aria-controls="fleet-panel" hidden>Управление</button></div>
+          <div class="tools">
+            <label class="search"><i data-icon="search"></i><input id="search" type="search" aria-label="Поиск по номеру или ID" placeholder="Поиск по номеру или ID"></label>
+            <select id="filter" aria-label="Фильтр связи"><option value="">Все статусы</option><option value="online">На связи</option><option value="offline">Без связи</option></select>
+          </div>
+          <div class="table-scroll">
+            <table><thead><tr><th scope="col"><label class="check-target"><input id="select-visible" type="checkbox" aria-label="Выбрать все найденные борта" title="Выбрать все найденные борта"></label></th><th scope="col">Борт</th><th scope="col">Устройство</th><th scope="col">Связь</th></tr></thead><tbody id="devices"></tbody></table>
+            <p id="empty" class="empty" hidden></p>
+          </div>
+          <div class="foot"><span id="shown" role="status"></span><button type="button" class="link mobile-only" id="jump-editor">К объявлению</button><button id="clear" class="link" disabled>Снять выбор</button></div>
+        </section>
+        <section class="panel editor" aria-labelledby="editor-title">
+          <div class="panel-head"><i class="tile" data-icon="message"></i><h2 id="editor-title">Новое объявление</h2></div>
+          <div class="editor-body">
+            <div class="pair"><label for="message">Текст объявления</label><small id="length"></small></div>
+            <textarea id="message" rows="2">Следующая остановка — Центральная площадь.</textarea>
+            <p id="targets"></p>
+            <button type="button" class="primary" id="prepare"><i data-icon="wave"></i><span>Подготовить аудио</span></button>
+            <div class="monitor"><div class="monitor-head"><span><i data-icon="phones"></i>Предпрослушивание</span><small id="audio-state">Ожидание</small></div><div aria-hidden="true" class="wave" id="wave"></div><audio id="preview" aria-label="Прослушать подготовленное объявление" controls hidden></audio><button id="speak" hidden>Прослушать текст</button></div>
+            <p id="status" role="status">Выберите адресатов в реестре.</p><button id="send" disabled><i data-icon="send"></i>К подтверждению</button>
+          </div>
+        </section>
+      </div>
+      <section class="panel results" aria-labelledby="delivery-title">
+        <div class="panel-head"><i class="tile" data-icon="list"></i><h2 id="delivery-title">Результаты отправки</h2></div>
+        <div id="results"><p class="result-empty">После подтверждения здесь появится результат по каждому борту.</p></div>
+      </section>
+    </div>
+    <section id="fleet-panel" hidden aria-labelledby="fleet-title">
+      <div class="title"><div><h1 id="fleet-title">Управление бортами</h1><p>Регистрация устройств в рабочем реестре</p></div></div>
+      <div class="panel">
+        <form id="register-board" class="board-form">
+          <div><label for="board-number">Номер борта</label><input id="board-number" inputmode="numeric" pattern="[0-9]{1,6}" required placeholder="056"></div>
+          <button type="submit" class="primary">Добавить борт</button><p id="register-status" role="status"></p>
+        </form>
+        <div class="table-scroll"><table><thead><tr><th scope="col">Борт</th><th scope="col">Устройство</th><th scope="col">Связь</th><th scope="col">Действия</th></tr></thead><tbody id="fleet-rows"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Подтвердить имитацию?</h2><p id="confirm-text"></p><div id="confirm-targets"></div><p id="confirm-note"></p>
+    <div class="actions"><button id="cancel" autofocus>Отмена</button><button class="primary" id="commit">Подтвердить</button></div>
+  </dialog>
+</body>
+</html>
