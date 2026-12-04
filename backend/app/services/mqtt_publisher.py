@@ -12,13 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 def publish_play(
-    device_ids: list[str], ann_id: str, audio_url: str,
+    device_ids: list[str], ann_id: str, audio_url: str, attempt_id: int,
 ) -> set[str]:
     """Вернуть ID бортов, для которых брокер подтвердил публикацию."""
     settings = get_settings()
     payload = json.dumps({
         "action": "play",
         "ann_id": ann_id,
+        "attempt_id": attempt_id,
         "audio_url": audio_url,
         "priority": "normal",
         "expires_at": int(time.time()) + 900,

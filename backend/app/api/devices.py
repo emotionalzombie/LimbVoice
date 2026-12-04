@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,6 +67,23 @@ async def update_device_status(
         raise HTTPException(status_code=404, detail="Борт не найден")
     await session.commit()
     return await publish_device_status(device)
+
+
+@router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_device(device_id: str, session: DatabaseSession) -> None:
+    removed_at = await session.scalar(
+        delete(Device)
+        .where(Device.device_id == device_id)
+        .returning(func.clock_timestamp())
+    )
+    if removed_at is None:
+        raise HTTPException(status_code=404, detail="Борт не найден")
+    await session.commit()
+    await broadcast_status({
+        "type": "device_deleted",
+        "device_id": device_id,
+        "updated_at": removed_at.isoformat(),
+    })
 
 
 async def publish_device_status(device: Device) -> DeviceRead:

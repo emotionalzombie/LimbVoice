@@ -1,6 +1,8 @@
+from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AnnouncementCreate(BaseModel):
@@ -32,22 +34,36 @@ class AnnouncementAccepted(BaseModel):
     ann_id: str
 
 
-class AnnouncementAudioStatus(BaseModel):
-    ann_id: str
-    audio_state: Literal["preparing", "ready", "failed"]
-    audio_url: str | None
-
-
 class AnnouncementPublishResult(BaseModel):
     device_id: str
     status: Literal["published", "unconfirmed"]
 
 
+class AnnouncementRetry(BaseModel):
+    device_id: str = Field(min_length=1)
+    request_id: UUID
+
+
 class AnnouncementSendResult(BaseModel):
+    attempt_id: int
     ann_id: str
     items: list[AnnouncementPublishResult]
 
 
 class AnnouncementPlaybackResult(BaseModel):
+    attempt_id: int | None = None
     device_id: str
     status: Literal["played", "failed"]
+
+
+class AnnouncementPlaybackSnapshot(AnnouncementPlaybackResult):
+    model_config = ConfigDict(from_attributes=True)
+
+    reported_at: datetime
+
+
+class AnnouncementAudioStatus(BaseModel):
+    ann_id: str
+    audio_state: Literal["preparing", "ready", "failed"]
+    audio_url: str | None
+    playback: list[AnnouncementPlaybackSnapshot] = Field(default_factory=list)

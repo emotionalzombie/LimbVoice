@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -9,14 +9,16 @@ from starlette.concurrency import run_in_threadpool
 from app.api.websocket import broadcast_status
 from app.config import get_settings
 from app.database import get_session
-from app.models import Announcement
+from app.models import Announcement, AnnouncementPlayback, AnnouncementSendAttempt
 from app.schemas.announcements import (
     AnnouncementAccepted,
     AnnouncementAudioStatus,
     AnnouncementCreate,
     AnnouncementPlaybackResult,
+    AnnouncementPlaybackSnapshot,
     AnnouncementPublishResult,
     AnnouncementSendResult,
+    AnnouncementRetry,
 )
 from app.services.mqtt_publisher import publish_play
 from app.workers.tasks import synthesize_announcement
@@ -91,10 +93,16 @@ async def get_announcement(
     announcement = await session.get(Announcement, ann_id)
     if announcement is None:
         raise HTTPException(status_code=404, detail="Объявление не найдено")
+    playback = await session.scalars(
+        select(AnnouncementPlayback)
+        .where(AnnouncementPlayback.ann_id == ann_id)
+        .order_by(AnnouncementPlayback.device_id)
+    )
     return AnnouncementAudioStatus(
         ann_id=announcement.ann_id,
         audio_state=announcement.audio_state,
         audio_url=announcement.audio_url,
+        playback=[AnnouncementPlaybackSnapshot.model_validate(item) for item in playback],
     )
 
 
@@ -102,9 +110,12 @@ async def get_announcement(
 async def send_announcement(
     ann_id: str,
     session: AsyncSession = Depends(get_session),
+    retry: AnnouncementRetry | None = None,
 ) -> AnnouncementSendResult:
-    """Опубликовать команду воспроизведения для сохранённых адресатов."""
-    announcement = await session.get(Announcement, ann_id)
+    """Отправить объявление один раз или явно повторить для одного борта."""
+    announcement = await session.scalar(
+        select(Announcement).where(Announcement.ann_id == ann_id).with_for_update()
+    )
     if announcement is None:
         raise HTTPException(status_code=404, detail="Объявление не найдено")
     if announcement.audio_state != "ready" or not announcement.audio_url:
@@ -112,16 +123,46 @@ async def send_announcement(
 
     device_ids = list(dict.fromkeys(announcement.device_ids))
     audio_url = announcement.audio_url
-    await session.rollback()
-    confirmed = await run_in_threadpool(publish_play, device_ids, ann_id, audio_url)
+    key = "initial"
+    if retry is not None:
+        if retry.device_id not in device_ids:
+            raise HTTPException(status_code=404, detail="Адресат объявления не найден")
+        device_ids = [retry.device_id]
+        key = str(retry.request_id)
+
+    attempt = await session.scalar(
+        select(AnnouncementSendAttempt).where(
+            AnnouncementSendAttempt.ann_id == ann_id,
+            AnnouncementSendAttempt.request_key == key,
+        )
+    )
+    if attempt is not None:
+        if retry is not None and attempt.device_ids != device_ids:
+            raise HTTPException(status_code=409, detail="Ключ уже использован для другого борта")
+    else:
+        attempt = AnnouncementSendAttempt(ann_id=ann_id, request_key=key, device_ids=device_ids)
+        session.add(attempt)
+        await session.execute(
+            delete(AnnouncementPlayback).where(
+                AnnouncementPlayback.ann_id == ann_id,
+                AnnouncementPlayback.device_id.in_(device_ids),
+            )
+        )
+        await session.commit()
+        # Фиксируем попытку до MQTT, чтобы повтор HTTP не запустил воспроизведение снова.
+        confirmed = await run_in_threadpool(publish_play, device_ids, ann_id, audio_url, attempt.attempt_id)
+        attempt.confirmed = sorted(confirmed)
+        await session.commit()
+
     return AnnouncementSendResult(
         ann_id=ann_id,
+        attempt_id=attempt.attempt_id,
         items=[
             AnnouncementPublishResult(
                 device_id=device_id,
-                status="published" if device_id in confirmed else "unconfirmed",
+                status="published" if device_id in (attempt.confirmed or []) else "unconfirmed",
             )
-            for device_id in device_ids
+            for device_id in attempt.device_ids
         ],
     )
 
@@ -133,12 +174,37 @@ async def report_playback(
     session: AsyncSession = Depends(get_session),
 ) -> None:
     """Передать диспетчерам результат воспроизведения от борта."""
-    announcement = await session.get(Announcement, ann_id)
+    announcement = await session.scalar(
+        select(Announcement).where(Announcement.ann_id == ann_id).with_for_update()
+    )
     if announcement is None or result.device_id not in announcement.device_ids:
         raise HTTPException(status_code=404, detail="Адресат объявления не найден")
-    await session.rollback()
+    attempts = await session.scalars(
+        select(AnnouncementSendAttempt)
+        .where(AnnouncementSendAttempt.ann_id == ann_id)
+        .order_by(AnnouncementSendAttempt.attempt_id.desc())
+    )
+    latest = next((attempt for attempt in attempts if result.device_id in attempt.device_ids), None)
+    if result.attempt_id != (latest.attempt_id if latest else None):
+        # Запоздалый отчёт от предыдущей попытки не меняет текущий результат.
+        return
+    statement = insert(AnnouncementPlayback).values(
+        ann_id=ann_id, device_id=result.device_id, status=result.status, attempt_id=result.attempt_id,
+    )
+    saved = (await session.scalars(
+        statement.on_conflict_do_update(
+            index_elements=[AnnouncementPlayback.ann_id, AnnouncementPlayback.device_id],
+            set_={
+                "status": statement.excluded.status,
+                "attempt_id": statement.excluded.attempt_id,
+                "reported_at": func.clock_timestamp(),
+            },
+        ).returning(AnnouncementPlayback)
+    )).one()
+    snapshot = AnnouncementPlaybackSnapshot.model_validate(saved)
+    await session.commit()
     await broadcast_status({
         "type": "announcement_playback",
         "ann_id": ann_id,
-        **result.model_dump(),
+        **snapshot.model_dump(mode="json"),
     })
